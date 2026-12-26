@@ -1,0 +1,670 @@
+<!-- nav-folder: navigation-only folder node. Double-click drills into the
+     selected target tab. Maintains a breadcrumb path (path) on the node
+     so nav-up and future breadcrumb UI can walk the hierarchy. -->
+
+<script type="text/html" data-template-name="nav-folder">
+    <div class="form-row">
+        <label for="node-input-name"><i class="fa fa-tag"></i> Name</label>
+        <input type="text" id="node-input-name" placeholder="Folder name">
+    </div>
+    <div class="form-row">
+        <label for="node-input-target"><i class="fa fa-folder-open"></i> Target</label>
+        <select id="node-input-target" style="width:70%"></select>
+    </div>
+    <div class="form-row">
+        <label for="node-input-path"><i class="fa fa-sitemap"></i> Path</label>
+        <input type="text" id="node-input-path" readonly="readonly" placeholder="auto">
+    </div>
+</script>
+
+<script type="text/html" data-help-name="nav-folder">
+    <p>A folder you can drill into. Double-click the node to navigate to its
+    target tab — hierarchical path navigation over Node-RED's flat tab model.</p>
+    <p>The folder's place in the hierarchy is the <b>path</b> field, a
+    breadcrumb trail like <code>Home › Equipment › Tstat</code> pointing at
+    the tab this folder lives on. When you drill into a tab, the folder node
+    there picks up the trail as its own path, so <b>nav-up</b> can walk back.</p>
+    <p>Because double-click navigates, edit this node via its pencil chip or
+    right-click → Edit.</p>
+</script>
+
+<script type="text/javascript">
+(function () {
+    var FOLDER_TYPE = "nav-folder";
+    var UP_TYPE = "nav-up";
+
+    function sep() { return " › "; }
+
+    // ---- tab listing (NR 5: enumerate tab-bar DOM; flowname attr = label) ----
+    function listTabs() {
+        var tabs = [];
+        var seen = {};
+        var els = document.querySelectorAll('[id^="red-ui-tab-"]');
+        for (var i = 0; i < els.length; i++) {
+            var id = els[i].id.replace(/^red-ui-tab-/, "");
+            if (seen[id]) { continue; }
+            seen[id] = true;
+            var label = els[i].getAttribute("flowname");
+            if (!label) { continue; } // skip non-flow tabs (editor panels)
+            tabs.push({ id: id, label: label });
+        }
+        return tabs;
+    }
+
+    // Breadcrumb trail of the tab a folder node lives on, derived from the
+    // paths of the folder nodes already on that tab. Root folders (no path
+    // set) yield "Home".
+    function tabTrail(tabId) {
+        var folderNodes = [];
+        var all = [];
+        RED.nodes.eachNode(function (n) { all.push(n); });
+        for (var i = 0; i < all.length; i++) {
+            if (all[i].z === tabId && all[i].type === FOLDER_TYPE) {
+                folderNodes.push(all[i]);
+            }
+        }
+        if (folderNodes.length === 0) { return "Home"; }
+        var paths = [];
+        for (var j = 0; j < folderNodes.length; j++) {
+            var p = folderNodes[j].path;
+            if (p && p.length) { paths.push(p); }
+        }
+        if (paths.length === 0) { return "Home"; }
+        paths.sort(function (a, b) { return b.length - a.length; });
+        return paths[0];
+    }
+
+    // ---- navigation: use RED.workspaces.show (NR 5's proper tab-switch API) ----
+    function goToTab(tabId) {
+        if (!RED.workspaces || typeof RED.workspaces.show !== "function") { return false; }
+        var tabEl = document.getElementById("red-ui-tab-" + tabId);
+        if (!tabEl) { return false; } // tab doesn't exist in the editor
+        RED.workspaces.show(tabId);
+        return true;
+    }
+
+    function notify(type, text) {
+        if (RED.notifications && RED.notifications.trayPushNotification) {
+            RED.notifications.trayPushNotification({
+                id: "nav-folder-" + type, type: type, text: text,
+                timeout: 4000, close: function () { }
+            });
+        }
+    }
+
+    RED.nodes.registerType(FOLDER_TYPE, {
+        category: "navigation",
+        color: "#f3b562",
+        icon: "font-awesome/fa-folder-open",
+        defaults: {
+            name: { value: "" },
+            target: { value: "" },
+            path: { value: "" }
+        },
+        labelStyle: function () {
+            return this.name ? "node_label_italic" : "";
+        },
+        label: function () {
+            return this.name || "folder";
+        },
+        oneditprepare: function () {
+            var node = this;
+            var $target = $("#node-input-target");
+            var $path = $("#node-input-path");
+
+            function rebuild() {
+                var current = node.target;
+                $target.empty();
+                $target.append('<option value="">— select a tab —</option>');
+                listTabs().forEach(function (tab) {
+                    if (tab.id === node.z) { return; } // no self-reference
+                    $target.append($("<option>").val(tab.id).text(tab.label));
+                });
+                if (current) { $target.val(current); }
+                $path.val(node.path || "");
+            }
+            rebuild();
+        },
+        oneditsave: function () {
+            var node = this;
+            if (!node.name && node.target) {
+                var tabs = listTabs();
+                for (var i = 0; i < tabs.length; i++) {
+                    if (tabs[i].id === node.target) { node.name = tabs[i].label; break; }
+                }
+            }
+        }
+    });
+
+    // ---- intercept navigation nodes BEFORE NR opens their editor ----
+    // NR's dblclick-to-edit ultimately calls RED.editor.edit(). We wrap that API
+    // so folder/up nodes navigate instead of opening the edit tray, regardless of
+    // how the event reaches NR (mouse, keyboard, touch).
+    function handleNavigationNode(node) {
+        if (node.type === FOLDER_TYPE) {
+            if (!node.target) {
+                notify("warning", "nav-folder has no target tab. Use the edit chip or right-click > Edit to set one.");
+                return true;
+            }
+            if (!goToTab(node.target)) {
+                notify("error", "nav-folder: target tab not found in the editor.");
+            }
+            return true;
+        }
+        if (node.type === UP_TYPE) {
+            // parent is the FULL trail of the tab this node lives on;
+            // destination = trail minus its last segment (the parent folder)
+            var parts = (node.parent || "").split(sep()).filter(function (p) { return p.length; });
+            if (parts.length < 2) {
+                notify("warning", "nav-up has no parent path recorded.");
+                return true;
+            }
+            var parentLabel = parts[parts.length - 2];
+            var tabs = listTabs();
+            for (var i = 0; i < tabs.length; i++) {
+                if (tabs[i].label === parentLabel) {
+                    goToTab(tabs[i].id);
+                    return true;
+                }
+            }
+            notify("error", "nav-up: parent tab not found for path '" + node.parent + "'.");
+            return true;
+        }
+        return false;
+    }
+
+    var origEdit = null;
+    function wrapEditorEdit() {
+        if (origEdit || !RED.editor || typeof RED.editor.edit !== "function") { return; }
+        origEdit = RED.editor.edit;
+        RED.editor.edit = function (id) {
+            var node = RED.nodes.node(id);
+            if (node && (node.type === FOLDER_TYPE || node.type === UP_TYPE)) {
+                handleNavigationNode(node);
+                return; // swallow — don't open the edit tray
+            }
+            return origEdit.apply(this, arguments);
+        };
+    }
+
+    // Find the flow-node element for an event target. NB: the inner <rect> also carries
+    // the "red-ui-flow-node" class but has no id, so closest() alone can land on it —
+    // keep walking up until we find an element with a real id.
+    function findFlowNodeEl(target) {
+        var el = target.closest ? target.closest(".red-ui-flow-node") : null;
+        while (el && !el.id && el.parentElement) {
+            el = el.parentElement.closest(".red-ui-flow-node");
+        }
+        return el;
+    }
+
+    // Capture-phase interceptor. NR 5 triggers node-edit on mousedown with detail>=2
+    // (its own click-count tracking), NOT on the dblclick event — so we must intercept
+    // mousedown too, or NR's handler fires before we ever see a dblclick.
+    function onEditorPointerDown(evt) {
+        if (evt.detail < 2) { return; } // first click: let NR select the node normally
+        var nodeEl = findFlowNodeEl(evt.target);
+        if (!nodeEl) { return; }
+        var node = RED.nodes.node(nodeEl.id);
+        if (!node) { return; }
+        if (node.type === FOLDER_TYPE || node.type === UP_TYPE) {
+            evt.stopPropagation();
+            evt.preventDefault();
+            handleNavigationNode(node);
+        }
+    }
+
+    // Also catch dblclick (some environments/inputs fire it without detail tracking)
+    function onEditorDblClick(evt) {
+        var nodeEl = findFlowNodeEl(evt.target);
+        if (!nodeEl) { return; }
+        var node = RED.nodes.node(nodeEl.id);
+        if (!node) { return; }
+        if (node.type === FOLDER_TYPE || node.type === UP_TYPE) {
+            evt.stopPropagation();
+            evt.preventDefault();
+            handleNavigationNode(node);
+        }
+    }
+
+    // ---- breadcrumb bar with back button ----
+    var crumbBar = null;
+    var navHistory = [];
+    var lastTabId = null;
+
+    function tabLabelOf(tabId) {
+        var el = document.getElementById("red-ui-tab-" + tabId);
+        return el ? (el.getAttribute("flowname") || tabId) : tabId;
+    }
+
+    function inFolderTree(tabId) {
+        var found = false;
+        RED.nodes.eachNode(function (n) {
+            if (found) { return; }
+            if (n.type === FOLDER_TYPE && (n.z === tabId || n.target === tabId)) { found = true; }
+        });
+        return found;
+    }
+
+    // Root segment = the owning (top-level) tab of the tree, labeled with its
+    // real tab name (e.g. "BB Folders") rather than a generic "Home".
+    function computeCrumbPath(tabId) {
+        var target = null;
+        RED.nodes.eachNode(function (n) {
+            if (!target && n.type === FOLDER_TYPE && n.target === tabId) { target = n; }
+        });
+        if (!target) { return [{ label: tabLabelOf(tabId), tabId: tabId }]; }
+        var trail = computeCrumbPath(target.z);
+        trail.push({ label: target.name || tabLabelOf(tabId), tabId: tabId });
+        return trail;
+    }
+
+    function renderCrumbBar() {
+        if (!crumbBar) {
+            crumbBar = document.createElement("div");
+            crumbBar.id = "nav-crumb-bar";
+            crumbBar.style.cssText = "position:fixed;z-index:900;top:84px;left:12px;display:none;" +
+                "align-items:center;background-color:rgb(1,4,9);color:rgb(230,237,243);" +
+                "border:1px solid rgb(45,50,57);border-radius:14px;box-shadow:0 2px 6px rgba(0,0,0,.3);" +
+                "padding:3px 10px;font-size:12px;user-select:none;";
+            document.body.appendChild(crumbBar);
+        }
+        var tabId = RED.workspaces.active();
+        if (!tabId || !inFolderTree(tabId)) { crumbBar.style.display = "none"; return; }
+        crumbBar.innerHTML = "";
+        crumbBar.style.display = "flex";
+        // Anchor to the canvas area (right of the sidebar, below the tab bar)
+        var ws = document.getElementById("red-ui-workspace");
+        if (ws) {
+            var wr = ws.getBoundingClientRect();
+            crumbBar.style.left = (wr.left + 12) + "px";
+            crumbBar.style.top = (wr.top + 12) + "px";
+        }
+
+        // back button
+        var back = document.createElement("span");
+        back.innerHTML = "&#8592;";
+        back.title = "Back";
+        back.style.cssText = "cursor:pointer;padding:0 6px 0 0;color:" +
+            (navHistory.length ? "rgb(230,237,243)" : "rgb(85,85,85)") + ";";
+        back.onclick = function () {
+            if (navHistory.length) { RED.workspaces.show(navHistory.pop()); }
+        };
+        crumbBar.appendChild(back);
+
+        var path = computeCrumbPath(tabId);
+        for (var i = 0; i < path.length; i++) {
+            var isLast = (i === path.length - 1);
+            if (i > 0) {
+                // chevron separator between entries
+                var sep = document.createElement("span");
+                sep.innerHTML = "&#8250;"; // ›
+                sep.style.cssText = "color:rgb(110,118,129);padding:0 2px;";
+                crumbBar.appendChild(sep);
+            }
+            var segEl = document.createElement("span");
+            segEl.textContent = path[i].label;
+            segEl.style.cssText = "padding:0 4px;" +
+                (isLast ? "font-weight:bold;" : "cursor:pointer;color:rgb(88,166,255);");
+            if (!isLast) {
+                (function (seg) {
+                    segEl.onclick = function () { if (seg.tabId) { RED.workspaces.show(seg.tabId); } };
+                })(path[i]);
+            }
+            crumbBar.appendChild(segEl);
+        }
+    }
+
+    // ---- trail propagation on workspace change ----
+    // path/parent store the FULL trail of the tab the node lives on
+    // (e.g. "Home › BB Folders › Thermostat"). nav-up derives its destination
+    // as trail-minus-last-segment, so parent must be the full trail too.
+    function onWorkspaceChange(e) {
+        var tabId = e.workspace;
+        // back-button history: remember where we came from
+        if (lastTabId && lastTabId !== tabId && inFolderTree(lastTabId)) {
+            navHistory.push(lastTabId);
+            if (navHistory.length > 50) { navHistory.shift(); }
+        }
+        lastTabId = tabId;
+        var trail = tabTrail(tabId);
+        var nodes = [];
+        RED.nodes.eachNode(function (n) { nodes.push(n); });
+        var dirty = false;
+        for (var i = 0; i < nodes.length; i++) {
+            var n = nodes[i];
+            if (n.z !== tabId) { continue; }
+            if (n.type === FOLDER_TYPE) {
+                if (!n.path) { n.path = trail; dirty = true; }
+            } else if (n.type === UP_TYPE) {
+                if (n.parent !== trail) { n.parent = trail; dirty = true; }
+            }
+        }
+        if (dirty && RED.nodes.triggerChange) { RED.nodes.triggerChange(); }
+    }
+
+    // ---- folder tree sidebar tab ----
+    // A proper NR sidebar tab (like palette / info / config nodes) showing the
+    // folder hierarchy built structurally from the folder graph. Expanded /
+    // collapsed state persists in localStorage. Click a row to navigate there.
+    var TREE_TAB_ID = "nav-folders-tree";
+    var TREE_STATE_KEY = "nav-folder-tree-state"; // {expanded:{tabId:true}}
+    var treeBody = null;
+
+    function treeState() {
+        try { return JSON.parse(localStorage.getItem(TREE_STATE_KEY)) || {}; }
+        catch (e) { return {}; }
+    }
+    function saveTreeState(st) {
+        try { localStorage.setItem(TREE_STATE_KEY, JSON.stringify(st)); } catch (e) {}
+    }
+
+    // Build the tree: a "branch" is a tab hosting folder nodes; each folder
+    // contributes a child branch = the tab it targets (labeled by folder name).
+    // Root branches = tabs hosting folders that nothing targets.
+    function buildTree() {
+        var foldersByTab = {};   // tabId -> [folder nodes on it]
+        var targetedTabs = {};   // tabId -> true if some folder targets it
+        var all = [];
+        RED.nodes.eachNode(function (n) { all.push(n); });
+        for (var i = 0; i < all.length; i++) {
+            var n = all[i];
+            if (n.type !== FOLDER_TYPE) { continue; }
+            if (!foldersByTab[n.z]) { foldersByTab[n.z] = []; }
+            foldersByTab[n.z].push(n);
+            if (n.target) { targetedTabs[n.target] = true; }
+        }
+        function branch(tabId) {
+            var node = {
+                tabId: tabId,
+                label: tabLabelOf(tabId),
+                children: []
+            };
+            var fs = foldersByTab[tabId] || [];
+            // sort children by folder name
+            var sorted = fs.slice().sort(function (a, b) {
+                return (a.name || "").localeCompare(b.name || "");
+            });
+            for (var j = 0; j < sorted.length; j++) {
+                if (!sorted[j].target) { continue; }
+                node.children.push(branch(sorted[j].target));
+            }
+            return node;
+        }
+        var roots = [];
+        for (var tabId in foldersByTab) {
+            if (!targetedTabs[tabId]) { roots.push(branch(tabId)); }
+        }
+        // guard against cycles (a folder targeting an ancestor) with a depth cap
+        return { roots: roots, depthCap: 12 };
+    }
+
+    function ensureTreeTab() {
+        if (!window.RED || !RED.sidebar || typeof RED.sidebar.addTab !== "function") { return; }
+        if (RED.sidebar.containsTab(TREE_TAB_ID)) { return; }
+        treeBody = document.createElement("div");
+        treeBody.id = "nav-tree-body";
+        treeBody.style.cssText = "padding:6px 4px;font-size:12px;user-select:none;overflow-y:auto;height:100%;";
+        var $ = window.$ || window.jQuery;
+        RED.sidebar.addTab({
+            id: TREE_TAB_ID,
+            label: "Folders",
+            name: "Folders",
+            iconClass: "fa fa-folder-open",
+            content: $(treeBody),
+            visible: true
+        });
+    }
+
+    function renderTree() {
+        if (!treeBody) { return; }
+        var body = treeBody;
+        body.innerHTML = "";
+        var st = treeState();
+        var expanded = st.expanded || {};
+        var currentTab = RED.workspaces.active();
+        var tree = buildTree();
+
+        function addBranch(node, container, depth) {
+            if (depth > tree.depthCap) { return; }
+            var hasKids = node.children.length > 0;
+            var row = document.createElement("div");
+            var isCurrent = (node.tabId === currentTab);
+            row.style.cssText = "padding:3px 6px;border-radius:4px;cursor:pointer;white-space:nowrap;" +
+                (isCurrent ? "background-color:rgb(31,111,235);font-weight:bold;" : "");
+            row.onmouseenter = function () { if (!isCurrent) { row.style.backgroundColor = "rgb(33,38,45)"; } };
+            row.onmouseleave = function () { if (!isCurrent) { row.style.backgroundColor = ""; } };
+
+            var chevron = document.createElement("span");
+            if (hasKids) {
+                var isOpen = expanded[node.tabId] !== false; // default open
+                chevron.innerHTML = isOpen ? "&#9662; " : "&#9656; ";
+                chevron.style.cssText = "cursor:pointer;color:rgb(110,118,129);";
+                chevron.onclick = function (e) {
+                    e.stopPropagation();
+                    expanded[node.tabId] = !(expanded[node.tabId] !== false);
+                    st.expanded = expanded;
+                    saveTreeState(st);
+                    renderTree();
+                };
+            } else {
+                chevron.innerHTML = "&nbsp;&nbsp;";
+            }
+            row.appendChild(chevron);
+
+            var icon = document.createElement("i");
+            // folder variant: open folder for nested folders, closed folder for leaves
+            icon.className = hasKids ? "fa fa-folder-open" : "fa fa-folder";
+            icon.style.cssText = "margin-right:5px;color:" + (hasKids ? "rgb(243,181,98)" : "rgb(110,118,129)") + ";";
+            row.appendChild(icon);
+
+            var label = document.createElement("span");
+            label.textContent = node.label;
+            row.appendChild(label);
+
+            row.onclick = function () {
+                if (node.tabId && document.getElementById("red-ui-tab-" + node.tabId)) {
+                    RED.workspaces.show(node.tabId);
+                }
+            };
+            container.appendChild(row);
+
+            if (hasKids && expanded[node.tabId] !== false) {
+                var kids = document.createElement("div");
+                kids.style.cssText = "margin-left:" + (12 + depth * 4) + "px;";
+                container.appendChild(kids);
+                for (var i = 0; i < node.children.length; i++) {
+                    addBranch(node.children[i], kids, depth + 1);
+                }
+            }
+        }
+
+        for (var i = 0; i < tree.roots.length; i++) {
+            addBranch(tree.roots[i], body, 0);
+        }
+    }
+
+    // ---- edit affordance: NR 5 shows no pencil chip on these nodes.
+    // 1. A floating pencil button that appears on hover (like NR's own chips)
+    // 2. A right-click "Edit" entry as a fallback ----
+    var editChip = null;       // the floating button element
+    var editChipNodeEl = null; // the node <g> it belongs to
+
+    function hideEditChip() {
+        if (editChip) { editChip.remove(); editChip = null; editChipNodeEl = null; }
+    }
+
+    function showEditChip(nodeEl) {
+        if (editChipNodeEl === nodeEl) { return; }
+        hideEditChip();
+        editChipNodeEl = nodeEl;
+
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.title = "Edit node";
+        btn.innerHTML = "&#9999;&#65039;"; // pencil glyph
+        btn.style.cssText = "position:fixed;z-index:9999;width:22px;height:22px;line-height:20px;" +
+            "padding:0;border:1px solid #bbb;border-radius:50%;background:#fff;color:#555;" +
+            "cursor:pointer;font-size:12px;box-shadow:0 1px 3px rgba(0,0,0,.3);";
+        btn.onmousedown = function (e) { e.stopPropagation(); e.preventDefault(); };
+        btn.onclick = function (e) {
+            e.stopPropagation();
+            e.preventDefault();
+            var node = RED.nodes.node(editChipNodeEl.id);
+            hideEditChip();
+            if (node) { openEditorFor(node); }
+        };
+        btn.onmouseenter = function () { btn.style.background = "#f0f0f0"; };
+        btn.onmouseleave = function () { btn.style.background = "#fff"; };
+        document.body.appendChild(btn);
+        editChip = btn;
+        positionEditChip();
+    }
+
+    function positionEditChip() {
+        if (!editChip || !editChipNodeEl) { return; }
+        // Keep the chip visible while the canvas pans/zooms under it
+        if (!editChipNodeEl.isConnected) { hideEditChip(); return; }
+        var rect = editChipNodeEl.querySelector("rect");
+        if (!rect) { hideEditChip(); return; }
+        var r = rect.getBoundingClientRect();
+        if (r.width === 0 && r.height === 0) { hideEditChip(); return; } // scrolled offscreen
+        editChip.style.left = (r.right - 10) + "px";
+        editChip.style.top = (r.top - 10) + "px";
+    }
+
+    // Open the node editor using the ORIGINAL edit function (bypasses our wrap,
+    // which would otherwise navigate instead of editing)
+    function openEditorFor(node) {
+        if (origEdit) {
+            origEdit.call(RED.editor, node);
+        } else if (RED.editor && RED.editor.edit) {
+            RED.editor.edit(node);
+        }
+    }
+
+    // Track the hovered folder/up node; show the chip shortly after hover settles
+    var chipHoverTimer = null;
+    function onEditorMouseOver(evt) {
+        var nodeEl = findFlowNodeEl(evt.target);
+        if (!nodeEl) { return; }
+        var node = RED.nodes.node(nodeEl.id);
+        if (!node || (node.type !== FOLDER_TYPE && node.type !== UP_TYPE)) { return; }
+        if (chipHoverTimer) { clearTimeout(chipHoverTimer); }
+        chipHoverTimer = setTimeout(function () { showEditChip(nodeEl); }, 250);
+    }
+
+    function onEditorMouseOut(evt) {
+        // Only hide when the pointer truly leaves the node (and the chip itself)
+        var related = evt.relatedTarget;
+        if (related && ((editChip && editChip.contains(related)) ||
+            (editChipNodeEl && editChipNodeEl.contains(related)))) { return; }
+        if (chipHoverTimer) { clearTimeout(chipHoverTimer); chipHoverTimer = null; }
+        hideEditChip();
+    }
+
+    function showEditMenu(evt, node) {
+        // Remove any existing menu
+        var existing = document.getElementById("nav-folder-edit-menu");
+        if (existing) { existing.remove(); }
+
+        var menu = document.createElement("ul");
+        menu.id = "nav-folder-edit-menu";
+        // NB: do NOT add NR's "red-ui-menu-dropdown" class — it sets display:none
+        // (NR toggles visibility itself). We just borrow the dark-theme palette.
+        menu.style.cssText = "position:fixed;z-index:10000;margin:0;list-style:none;display:block;" +
+            "background-color:rgb(1,4,9);color:rgb(230,237,243);border:1px solid rgb(45,50,57);" +
+            "border-radius:4px;box-shadow:-2px 2px 6px 2px rgba(0,0,0,.2);padding:4px 0;" +
+            "font-size:13px;min-width:140px;";
+        var item = document.createElement("li");
+        item.textContent = "Edit " + (node.type === FOLDER_TYPE ? "folder" : "up") + " node";
+        item.style.cssText = "padding:6px 12px;cursor:pointer;color:rgb(230,237,243);";
+        item.onmouseenter = function () { item.style.background = "rgb(33,38,45)"; };
+        item.onmouseleave = function () { item.style.background = ""; };
+        item.onclick = function () {
+            menu.remove();
+            openEditorFor(node);
+        };
+        menu.appendChild(item);
+        document.body.appendChild(menu);
+
+        // Position at click point, clamp to viewport
+        var x = evt.clientX, y = evt.clientY;
+        menu.style.left = Math.min(x, window.innerWidth - 140) + "px";
+        menu.style.top = Math.min(y, window.innerHeight - 40) + "px";
+
+        // Dismiss on click elsewhere or Escape
+        function dismiss(e) {
+            if (!menu.contains(e.target)) {
+                menu.remove();
+                document.removeEventListener("mousedown", dismiss, true);
+                document.removeEventListener("keydown", onKey, true);
+            }
+        }
+        function onKey(e) {
+            if (e.key === "Escape") {
+                menu.remove();
+                document.removeEventListener("mousedown", dismiss, true);
+                document.removeEventListener("keydown", onKey, true);
+            }
+        }
+        setTimeout(function () {
+            document.addEventListener("mousedown", dismiss, true);
+            document.addEventListener("keydown", onKey, true);
+        }, 0);
+    }
+
+    function onEditorContextMenu(evt) {
+        var nodeEl = findFlowNodeEl(evt.target);
+        if (!nodeEl) { return; }
+        var node = RED.nodes.node(nodeEl.id);
+        if (!node) { return; }
+        if (node.type === FOLDER_TYPE || node.type === UP_TYPE) {
+            evt.preventDefault();
+            evt.stopPropagation();
+            showEditMenu(evt, node);
+        }
+    }
+
+    var installed = false;
+    function install() {
+        if (installed) { return; }
+        if (!window.RED || !RED.nodes || !RED.events) { return; }
+        var host = document.getElementById("red-ui-editor");
+        if (!host) { return; }
+        installed = true;
+        // 1. wrap RED.editor.edit — the reliable chokepoint: NR's dblclick-to-edit
+        //    ultimately calls this, so folder/up nodes navigate instead of editing
+        wrapEditorEdit();
+        // 2. capture-phase interceptors: NR 5 fires node-edit on mousedown detail>=2,
+        //    so we must catch that (plus dblclick as a fallback for other inputs)
+        host.addEventListener("mousedown", onEditorPointerDown, true);
+        host.addEventListener("dblclick", onEditorDblClick, true);
+        // 3. hover pencil chip + right-click context menu give edit affordances
+        host.addEventListener("mouseover", onEditorMouseOver, true);
+        host.addEventListener("mouseout", onEditorMouseOut, true);
+        host.addEventListener("contextmenu", onEditorContextMenu, true);
+        // keep the chip pinned to the node while the canvas pans/zooms
+        var chart = document.getElementById("red-ui-workspace-chart");
+        if (chart) {
+            chart.addEventListener("mousedown", hideEditChip, true);
+            window.addEventListener("wheel", positionEditChip, true);
+        }
+        // 4. breadcrumb bar with back button
+        RED.events.on("workspace:change", renderCrumbBar);
+        renderCrumbBar();
+        // 5. folder tree sidebar tab
+        ensureTreeTab();
+        RED.events.on("workspace:change", renderTree);
+        renderTree();
+        RED.events.on("workspace:change", onWorkspaceChange);
+    }
+
+    var iv = setInterval(function () {
+        if (window.RED && RED.nodes && RED.events && document.getElementById("red-ui-editor")) {
+            clearInterval(iv);
+            install();
+        }
+    }, 250);
+})();
+</script>

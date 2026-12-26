@@ -1,0 +1,6 @@
+# Local-only files and folders
+node_modules/
+coverage/
+.github/
+.working/
+.bldgblocks/

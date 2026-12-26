@@ -1,0 +1,17 @@
+[
+    {"id":"bbtab-root","type":"tab","label":"BB Folders","disabled":false,"info":"Folder navigation demo. Double-click a folder to drill in.","env":[]},
+    {"id":"bbfold-thermo","type":"nav-folder","z":"bbtab-root","name":"Thermostat","target":"bbtab-thermo","path":"Home","x":140,"y":100,"wires":[]},
+    {"id":"bbfold-econ","type":"nav-folder","z":"bbtab-root","name":"Economizer","target":"29a591d0e0fc7949","path":"Home","x":140,"y":160,"wires":[]},
+    {"id":"bbfold-heatpump","type":"nav-folder","z":"bbtab-root","name":"Heat Pump","target":"96a3da9c549eb62e","path":"Home","x":140,"y":220,"wires":[]},
+    {"id":"bbfold-ac","type":"nav-folder","z":"bbtab-root","name":"AC","target":"2e34cf88261178ec","path":"Home","x":140,"y":280,"wires":[]},
+    {"id":"bbfold-furnace","type":"nav-folder","z":"bbtab-root","name":"Gas Furnace","target":"aad68d9c6177064f","path":"Home","x":140,"y":340,"wires":[]},
+    {"id":"bbfold-fan","type":"nav-folder","z":"bbtab-root","name":"Fan","target":"250fd3445826fb36","path":"Home","x":140,"y":400,"wires":[]},
+    {"id":"bbfold-ui","type":"nav-folder","z":"bbtab-root","name":"UI","target":"5da38fe38f9c96d3","path":"Home","x":340,"y":100,"wires":[]},
+    {"id":"bbfold-alarms","type":"nav-folder","z":"bbtab-root","name":"Alarms","target":"063a8365dada2dc6","path":"Home","x":340,"y":160,"wires":[]},
+    {"id":"bbfold-weather","type":"nav-folder","z":"bbtab-root","name":"Weather","target":"8c587f07bebb4e3e","path":"Home","x":340,"y":220,"wires":[]},
+    {"id":"bbfold-comfort","type":"nav-folder","z":"bbtab-root","name":"Comfort","target":"c69254e5764e5003","path":"Home","x":340,"y":280,"wires":[]},
+    {"id":"bbfold-history","type":"nav-folder","z":"bbtab-root","name":"History","target":"7ff8f118aa6b7199","path":"Home","x":340,"y":340,"wires":[]},
+    {"id":"bbtab-thermo","type":"tab","label":"Thermostat","disabled":false,"info":"","env":[]},
+    {"id":"bbfold-pid","type":"nav-folder","z":"bbtab-thermo","name":"PID","target":"907a386703e6e079","path":"Home › BB Folders › Thermostat","x":140,"y":100,"wires":[]},
+    {"id":"bbup-thermo","type":"nav-up","z":"bbtab-thermo","name":"up","parent":"Home › BB Folders › Thermostat","x":140,"y":160,"wires":[]}
+]

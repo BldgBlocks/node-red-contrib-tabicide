@@ -1,0 +1,40 @@
+<!-- nav-up: navigation-only node. Double-click returns to the parent tab,
+     resolved from the breadcrumb trail of the tab it lives on. -->
+
+<script type="text/html" data-template-name="nav-up">
+    <div class="form-row">
+        <label for="node-input-name"><i class="fa fa-tag"></i> Name</label>
+        <input type="text" id="node-input-name" placeholder="up">
+    </div>
+    <div class="form-row">
+        <label for="node-input-parent"><i class="fa fa-level-up"></i> Leads to</label>
+        <input type="text" id="node-input-parent" readonly="readonly" placeholder="auto">
+    </div>
+</script>
+
+<script type="text/html" data-help-name="nav-up">
+    <p>Returns you to the parent folder. Double-click the node to navigate up.</p>
+    <p>The destination is derived automatically from the breadcrumb trail of
+    the tab this node lives on (trail minus its last segment) — no manual
+    configuration.</p>
+</script>
+
+<script type="text/javascript">
+(function () {
+    RED.nodes.registerType("nav-up", {
+        category: "navigation",
+        color: "#d8bfd8",
+        icon: "font-awesome/fa-level-up",
+        defaults: {
+            name: { value: "" },
+            parent: { value: "" }
+        },
+        labelStyle: function () {
+            return this.name ? "node_label_italic" : "";
+        },
+        label: function () {
+            return this.name || "up";
+        }
+    });
+})();
+</script>
